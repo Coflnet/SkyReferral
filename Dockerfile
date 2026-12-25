@@ -17,7 +17,7 @@ ENV ASPNETCORE_URLS=http://+:8000
 
 # Patches newer than the pinned image. CI sets OS_PATCHES to the date so that no older cached layer is reused.
 ARG OS_PATCHES
-RUN apt-get update \
+RUN apt-get update --error-on=any \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid $(shuf -i 2000-65000 -n 1) app-user
