@@ -14,7 +14,7 @@ jobs:
       packages: write
       id-token: write
       security-events: write
-    uses: Coflnet/.github/.github/workflows/container-ci.yml@main
+    uses: Coflnet/.github/.github/workflows/container-ci.yml@pr-image-scan
     with:
       k8s_file: main/sky/chart/charts/sky-referral/values.yaml
       repo_url: https://github.com/Coflnet/k8s
