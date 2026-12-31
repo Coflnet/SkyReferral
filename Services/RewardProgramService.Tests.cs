@@ -486,19 +486,45 @@ public class RewardProgramServiceTests
                 () => service.Append(invalid, "finance"), invalid.ToString());
     }
 
+    [TestCase(RewardLedgerEntryKind.PayoutReview)]
+    [TestCase(RewardLedgerEntryKind.Payout)]
+    [TestCase(RewardLedgerEntryKind.Cancellation)]
+    public void PayoutActionsLockTheRequestRegardlessOfReference(RewardLedgerEntryKind kind)
+    {
+        var request = new RewardLedgerEntry { Id = Guid.NewGuid(), Kind = RewardLedgerEntryKind.PayoutRequest };
+        Assert.That(RewardProgramService.LockResource(kind, "expert-config:41:refund", "creator", request),
+            Is.EqualTo($"ledger-entry:{request.Id:N}"));
+    }
+
+    [Test]
+    public void PendingFeeAndRefundShareThePurchaseLock()
+    {
+        var pending = new RewardLedgerEntry { Id = Guid.NewGuid(), Kind = RewardLedgerEntryKind.Pending };
+        Assert.That(RewardProgramService.LockResource(RewardLedgerEntryKind.Pending, "expert-config:41:pending", "creator", null),
+            Is.EqualTo("expert-config:41"));
+        Assert.That(RewardProgramService.LockResource(RewardLedgerEntryKind.Cancellation, "expert-config:41:refund", "creator", pending),
+            Is.EqualTo("expert-config:41"));
+    }
+
+    private const string Checks = """["identity","sales","amount","payee-account","sanctions","tax","rights"]""";
+    private const string Approval = "{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":";
+
     [TestCase(null)]
     [TestCase("{}")]
-    [TestCase("{\"decision\":\"rejected\",\"reviewerDiscordId\":\"1\",\"checks\":[\"identity\"]}")]
-    [TestCase("{\"decision\":\"approved\",\"checks\":[\"identity\"]}")]
-    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\" \",\"checks\":[\"identity\"]}")]
-    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":1,\"checks\":[\"identity\"]}")]
+    [TestCase("{\"decision\":\"rejected\",\"reviewerDiscordId\":\"1\",\"checks\":" + Checks + "}")]
+    [TestCase("{\"decision\":\"approved\",\"checks\":" + Checks + "}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\" \",\"checks\":" + Checks + "}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":1,\"checks\":" + Checks + "}")]
     [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\"}")]
-    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[]}")]
-    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":\"identity\"}")]
-    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[\"\"]}")]
-    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[1]}")]
-    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[\"tax\"],\"note\":1}")]
-    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[\"tax\"],\"taxStatementReference\":null}")]
+    [TestCase(Approval + "[]}")]
+    [TestCase(Approval + "\"identity\"}")]
+    [TestCase(Approval + "[\"\"]}")]
+    [TestCase(Approval + "[1]}")]
+    [TestCase(Approval + """["identity","sales","amount","payee-account","sanctions","tax"]}""")]
+    [TestCase(Approval + """["identity","sales","amount","payee-account","sanctions","tax","rights","tax"]}""")]
+    [TestCase(Approval + """["identity","sales","amount","payee-account","sanctions","tax","unknown"]}""")]
+    [TestCase(Approval + Checks + ",\"note\":1}")]
+    [TestCase(Approval + Checks + ",\"taxStatementReference\":null}")]
     public async Task PayoutReviewNeedsCompleteEvidence(string details)
     {
         await using var db = NewDb();
@@ -532,8 +558,7 @@ public class RewardProgramServiceTests
     private static RewardEntryRequest Review(string account, Guid requestId) => new(
         "discord:payout-review:1", account, RewardLedgerEntryKind.PayoutReview, null,
         0, null, requestId, null, null, "Manual payout check passed",
-        "{\"decision\":\"approved\",\"reviewerDiscordId\":\"42\","
-        + "\"checks\":[\"identity\",\"tax\"],\"note\":\"ok\"}");
+        Approval + Checks + ",\"note\":\"ok\"}");
 
     private static ReferralDbContext NewDb() => new(
         new DbContextOptionsBuilder<ReferralDbContext>()

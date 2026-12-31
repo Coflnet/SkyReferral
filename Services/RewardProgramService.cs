@@ -79,13 +79,13 @@ public class RewardProgramService
         var reason = Required(request.Reason, "reason", 300);
         actor = Required(actor, "writer actor", 128);
         var details = ValidateDetails(request.DetailsJson);
-        await using var ledgerLock = await DatabaseAdvisoryLock.Acquire(
-            db, LockResource(request, reference, accountId));
         var related = request.RelatedEntryId == null
             ? null
             : await db.RewardLedger.AsNoTracking().SingleOrDefaultAsync(entry =>
                 entry.Id == request.RelatedEntryId.Value)
                 ?? throw new RewardProgramException("Related ledger entry was not found");
+        await using var ledgerLock = await DatabaseAdvisoryLock.Acquire(
+            db, LockResource(request.Kind, reference, accountId, related));
         var source = request.Source ?? related?.Source;
         var offerVersion = Optional(request.OfferVersion, 128) ?? related?.OfferVersion;
         long? threshold = request.Kind is RewardLedgerEntryKind.Pending
@@ -479,18 +479,19 @@ public class RewardProgramService
             or RewardLedgerEntryKind.Correction
             or RewardLedgerEntryKind.Payout;
 
-    private static string LockResource(
-        RewardEntryRequest request,
+    internal static string LockResource(
+        RewardLedgerEntryKind kind,
         string reference,
-        string accountId)
+        string accountId,
+        RewardLedgerEntry related)
     {
-        if (TryExpertPurchaseId(reference, out var purchaseId))
-            return $"expert-config:{purchaseId}";
-        if (request.Kind == RewardLedgerEntryKind.PayoutRequest)
+        if (kind == RewardLedgerEntryKind.PayoutRequest)
             return $"payout:{accountId}";
-        if (request.RelatedEntryId.HasValue
-            && request.Kind != RewardLedgerEntryKind.Correction)
-            return $"ledger-entry:{request.RelatedEntryId.Value:N}";
+        if (related?.Kind != RewardLedgerEntryKind.PayoutRequest
+            && TryExpertPurchaseId(reference, out var purchaseId))
+            return $"expert-config:{purchaseId}";
+        if (related != null && kind != RewardLedgerEntryKind.Correction)
+            return $"ledger-entry:{related.Id:N}";
         return $"reference:{reference}";
     }
 
@@ -567,16 +568,14 @@ public class RewardProgramService
 
     private static void RequireChecks(JsonElement root)
     {
+        HashSet<string> required = ["identity", "sales", "amount", "payee-account", "sanctions", "tax", "rights"];
         if (!root.TryGetProperty("checks", out var checks)
             || checks.ValueKind != JsonValueKind.Array
-            || checks.GetArrayLength() == 0
-            || !checks.EnumerateArray().All(IsNonEmptyString))
-            throw new RewardProgramException("checks must list the performed checks");
+            || checks.GetArrayLength() != required.Count
+            || !required.SetEquals(checks.EnumerateArray().Select(check =>
+                check.ValueKind == JsonValueKind.String ? check.GetString() : null)))
+            throw new RewardProgramException("checks must list all seven payout checks exactly once");
     }
-
-    private static bool IsNonEmptyString(JsonElement element) =>
-        element.ValueKind == JsonValueKind.String
-        && !string.IsNullOrWhiteSpace(element.GetString());
 
     private static void RequireStringIfPresent(JsonElement root, string name)
     {
