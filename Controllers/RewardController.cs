@@ -30,7 +30,8 @@ public class RewardController : ControllerBase
     public async Task<ActionResult<RewardEntryResult>> Append(RewardEntryRequest request)
     {
         var payout = request?.Kind is RewardLedgerEntryKind.PayoutRequest
-            or RewardLedgerEntryKind.Payout;
+            or RewardLedgerEntryKind.Payout
+            or RewardLedgerEntryKind.PayoutReview;
         if (!Authorized(payout ? "PAYOUT_TOKEN" : "WRITE_TOKEN"))
             return Unauthorized();
         return await rewards.Append(request, configuration[payout
