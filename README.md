@@ -26,9 +26,10 @@ worker must show the exact calculation before confirmation.
 The manual check of a payout request is recorded as a `PayoutReview` entry
 (kind 7) before the transfer. It points at the open request, has amount zero,
 changes no balance and needs the finance credential. Its details hold
-`decision` (`approved`), `reviewerDiscordId`, a non-empty `checks` list and
-optionally `taxStatementReference` and `note`. A request can be reviewed once;
-a rejection is a `Cancellation` of the request instead. The service does not
+`decision` (`approved`), `reviewerDiscordId` and `checks`. Each check must appear once
+(`identity`, `sales`, `amount`, `payee-account`, `sanctions`, `tax`, `rights`).
+The bot includes `onboardingReviewId` and may add `taxStatementReference` and `note`.
+A request can be reviewed once. A rejection is a `Cancellation` of the request. The service does not
 yet require a review before a `Payout` is recorded.
 
 The service consumes verification events from SkyMcConnect and purchase
