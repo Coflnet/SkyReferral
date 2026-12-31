@@ -52,7 +52,7 @@ namespace Coflnet.Sky.Referral.Models
                 {
                     table.HasCheckConstraint(
                         "CK_RewardLedger_Kind",
-                        "`Kind` BETWEEN 1 AND 6");
+                        "`Kind` BETWEEN 1 AND 7");
                     table.HasCheckConstraint(
                         "CK_RewardLedger_Source",
                         "`Source` IS NULL OR `Source` BETWEEN 1 AND 4");

@@ -128,6 +128,8 @@ public class RewardProgramService
             return Match(existing, entry);
         ValidatePayoutEvidence(
             request.Kind, request.RemunerationEurCents, details);
+        if (request.Kind == RewardLedgerEntryKind.PayoutReview)
+            ValidateReviewEvidence(details);
         if (request.Kind == RewardLedgerEntryKind.PayoutRequest)
         {
             var balance = await GetBalance(accountId);
@@ -142,6 +144,8 @@ public class RewardProgramService
                     || item.Kind == RewardLedgerEntryKind.Payout
                     || item.Kind == RewardLedgerEntryKind.Cancellation)))
             throw new RewardProgramException("Related ledger entry is already closed");
+        if (request.Kind == RewardLedgerEntryKind.PayoutReview)
+            await EnsureNotReviewed(related.Id);
 
         db.RewardLedger.Add(entry);
         if (request.Kind == RewardLedgerEntryKind.Pending
@@ -177,6 +181,13 @@ public class RewardProgramService
                 throw;
             return Match(existing, entry);
         }
+    }
+
+    private async Task EnsureNotReviewed(Guid payoutRequestId)
+    {
+        if (await db.RewardLedger.AnyAsync(item => item.RelatedEntryId == payoutRequestId
+                && item.Kind == RewardLedgerEntryKind.PayoutReview))
+            throw new RewardProgramException("Payout request has already been reviewed");
     }
 
     public async Task ReverseCreatorFee(long purchaseTransactionId)
@@ -411,6 +422,12 @@ public class RewardProgramService
                     || request.RemunerationEurCents != 0 || threshold != null || claimCodeHash != null)
                     throw new RewardProgramException("Invalid cancellation entry");
                 break;
+            case RewardLedgerEntryKind.PayoutReview:
+                RequireRelated(accountId, source, related, RewardLedgerEntryKind.PayoutRequest);
+                if (request.RemunerationEurCents != 0 || source != null
+                    || threshold != null || claimCodeHash != null)
+                    throw new RewardProgramException("Invalid payout review entry");
+                break;
             default:
                 throw new RewardProgramException("Unknown ledger entry kind");
         }
@@ -531,6 +548,41 @@ public class RewardProgramService
             || evidenceHash.Any(character => !Uri.IsHexDigit(character)))
             throw new RewardProgramException(
                 "payoutEvidenceSha256 must be a SHA-256 digest");
+    }
+
+    private static void ValidateReviewEvidence(string details)
+    {
+        if (details == null)
+            throw new RewardProgramException("Payout review evidence is required");
+
+        using var document = JsonDocument.Parse(details);
+        var root = document.RootElement;
+        if (RequiredDetail(root, "decision") != "approved")
+            throw new RewardProgramException("decision must be approved");
+        RequiredDetail(root, "reviewerDiscordId");
+        RequireChecks(root);
+        RequireStringIfPresent(root, "taxStatementReference");
+        RequireStringIfPresent(root, "note");
+    }
+
+    private static void RequireChecks(JsonElement root)
+    {
+        if (!root.TryGetProperty("checks", out var checks)
+            || checks.ValueKind != JsonValueKind.Array
+            || checks.GetArrayLength() == 0
+            || !checks.EnumerateArray().All(IsNonEmptyString))
+            throw new RewardProgramException("checks must list the performed checks");
+    }
+
+    private static bool IsNonEmptyString(JsonElement element) =>
+        element.ValueKind == JsonValueKind.String
+        && !string.IsNullOrWhiteSpace(element.GetString());
+
+    private static void RequireStringIfPresent(JsonElement root, string name)
+    {
+        if (root.TryGetProperty(name, out var property)
+            && property.ValueKind != JsonValueKind.String)
+            throw new RewardProgramException($"{name} must be a string");
     }
 
     private static long RequiredAmount(JsonElement root, string name)

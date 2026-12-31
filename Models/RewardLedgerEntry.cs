@@ -11,7 +11,9 @@ public enum RewardLedgerEntryKind
     Correction = 3,
     PayoutRequest = 4,
     Payout = 5,
-    Cancellation = 6
+    Cancellation = 6,
+    /// <summary>Recorded manual approval of an open payout request; moves no money</summary>
+    PayoutReview = 7
 }
 
 public enum RewardSource

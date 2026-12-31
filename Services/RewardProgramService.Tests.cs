@@ -395,6 +395,146 @@ public class RewardProgramServiceTests
         Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
     }
 
+    [Test]
+    public async Task PayoutReviewIsRecordedOnceWithoutChangingBalanceOrLiability()
+    {
+        await using var db = NewDb();
+        var service = NewService(db);
+        var payoutRequest = await RequestPayout(service, "creator");
+        var balance = await service.GetBalance("creator");
+        var liability = await service.GetLiability(DateTime.UtcNow.AddSeconds(1));
+        var review = Review("creator", payoutRequest.Id);
+
+        var first = await service.Append(review, "finance");
+        var retry = await service.Append(review, "finance");
+
+        var after = await service.GetLiability(DateTime.UtcNow.AddSeconds(1));
+        var balanceAfter = await service.GetBalance("creator");
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.Created, Is.True);
+            Assert.That(retry.Created, Is.False);
+            Assert.That(retry.Entry.Id, Is.EqualTo(first.Entry.Id));
+            Assert.That(balanceAfter, Is.EqualTo(balance));
+            Assert.That(after.OutstandingEurCents, Is.EqualTo(liability.OutstandingEurCents));
+            Assert.That(after.PendingEurCents, Is.EqualTo(liability.PendingEurCents));
+        });
+        Assert.ThrowsAsync<RewardProgramException>(() => service.Append(
+            review with { Reference = "discord:payout-review:second" }, "finance"));
+    }
+
+    [Test]
+    public async Task ReviewedRequestCanStillBePaidButNotReviewedAfterwards()
+    {
+        await using var db = NewDb();
+        var service = NewService(db);
+        var payoutRequest = await RequestPayout(service, "creator");
+        await service.Append(Review("creator", payoutRequest.Id), "finance");
+
+        await Pay(service, "creator", payoutRequest.Id);
+
+        Assert.That((await service.GetBalance("creator")).OutstandingEurCents, Is.Zero);
+        var error = Assert.ThrowsAsync<RewardProgramException>(() => service.Append(
+            Review("creator", payoutRequest.Id) with
+            {
+                Reference = "discord:payout-review:after-payment"
+            }, "finance"));
+        Assert.That(error.Message, Does.Contain("already closed"));
+    }
+
+    [TestCase(RewardLedgerEntryKind.Payout)]
+    [TestCase(RewardLedgerEntryKind.Cancellation)]
+    public async Task ClosedPayoutRequestCannotBeReviewed(RewardLedgerEntryKind closing)
+    {
+        await using var db = NewDb();
+        var service = NewService(db);
+        var payoutRequest = await RequestPayout(service, "creator");
+        if (closing == RewardLedgerEntryKind.Payout)
+            await Pay(service, "creator", payoutRequest.Id);
+        else
+            await service.Append(new(
+                "discord:payout-review:1:rejected", "creator", closing, null, 0,
+                null, payoutRequest.Id, null, null, "Rejected", null), "reviewer");
+
+        var error = Assert.ThrowsAsync<RewardProgramException>(() => service.Append(
+            Review("creator", payoutRequest.Id), "finance"));
+
+        Assert.That(error.Message, Does.Contain("already closed"));
+    }
+
+    [Test]
+    public async Task PayoutReviewMustPointAtARequestOfTheSameAccountWithoutAnAmount()
+    {
+        await using var db = NewDb();
+        var service = NewService(db);
+        var payoutRequest = await RequestPayout(service, "creator");
+        var award = (await service.GetLedger("creator"))
+            .Single(entry => entry.Kind == RewardLedgerEntryKind.Award);
+        var valid = Review("creator", payoutRequest.Id);
+
+        foreach (var invalid in new[]
+        {
+            valid with { RewardAccountId = "someone-else" },
+            valid with { RewardAccountId = null },
+            valid with { RelatedEntryId = award.Id },
+            valid with { RelatedEntryId = null },
+            valid with { RemunerationEurCents = 1 },
+            valid with { Source = RewardSource.Report },
+            valid with { PayoutThresholdEurCents = 7_000 }
+        })
+            Assert.ThrowsAsync<RewardProgramException>(
+                () => service.Append(invalid, "finance"), invalid.ToString());
+    }
+
+    [TestCase(null)]
+    [TestCase("{}")]
+    [TestCase("{\"decision\":\"rejected\",\"reviewerDiscordId\":\"1\",\"checks\":[\"identity\"]}")]
+    [TestCase("{\"decision\":\"approved\",\"checks\":[\"identity\"]}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\" \",\"checks\":[\"identity\"]}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":1,\"checks\":[\"identity\"]}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\"}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[]}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":\"identity\"}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[\"\"]}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[1]}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[\"tax\"],\"note\":1}")]
+    [TestCase("{\"decision\":\"approved\",\"reviewerDiscordId\":\"1\",\"checks\":[\"tax\"],\"taxStatementReference\":null}")]
+    public async Task PayoutReviewNeedsCompleteEvidence(string details)
+    {
+        await using var db = NewDb();
+        var service = NewService(db);
+        var payoutRequest = await RequestPayout(service, "creator");
+
+        Assert.ThrowsAsync<RewardProgramException>(() => service.Append(
+            Review("creator", payoutRequest.Id) with { DetailsJson = details }, "finance"));
+    }
+
+    private static async Task<RewardLedgerEntry> RequestPayout(
+        RewardProgramService service, string account)
+    {
+        await service.Append(new(
+            $"award:review:{account}", account, RewardLedgerEntryKind.Award,
+            RewardSource.Report, 7_000, null, null, OfferVersion, null,
+            "Approved reward", null), "reviewer");
+        return (await service.Append(new(
+            $"payout-request:review:{account}", account,
+            RewardLedgerEntryKind.PayoutRequest, null, 7_000, null, null, null,
+            null, "Payout requested", PayoutDetails(7_000)), "finance")).Entry;
+    }
+
+    private static Task<RewardEntryResult> Pay(
+        RewardProgramService service, string account, Guid requestId) =>
+        service.Append(new(
+            $"payout:review:{account}", account, RewardLedgerEntryKind.Payout, null,
+            -7_000, null, requestId, null, null, "Paid",
+            "{\"paymentReference\":\"bank:1\"}"), "finance");
+
+    private static RewardEntryRequest Review(string account, Guid requestId) => new(
+        "discord:payout-review:1", account, RewardLedgerEntryKind.PayoutReview, null,
+        0, null, requestId, null, null, "Manual payout check passed",
+        "{\"decision\":\"approved\",\"reviewerDiscordId\":\"42\","
+        + "\"checks\":[\"identity\",\"tax\"],\"note\":\"ok\"}");
+
     private static ReferralDbContext NewDb() => new(
         new DbContextOptionsBuilder<ReferralDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())

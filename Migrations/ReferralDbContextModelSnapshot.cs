@@ -17,7 +17,7 @@ namespace SkyReferral.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.11")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 64);
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
@@ -262,7 +262,7 @@ namespace SkyReferral.Migrations
                         {
                             t.HasCheckConstraint("CK_RewardLedger_Claim", "(NOT `WasAnonymous` AND `RewardAccountId` IS NOT NULL AND `ClaimCodeHash` IS NULL AND `ClaimedAt` IS NULL) OR (`WasAnonymous` AND ((`RewardAccountId` IS NULL AND `ClaimCodeHash` IS NOT NULL AND `ClaimedAt` IS NULL) OR (`RewardAccountId` IS NOT NULL AND `ClaimCodeHash` IS NULL AND `ClaimedAt` IS NOT NULL)))");
 
-                            t.HasCheckConstraint("CK_RewardLedger_Kind", "`Kind` BETWEEN 1 AND 6");
+                            t.HasCheckConstraint("CK_RewardLedger_Kind", "`Kind` BETWEEN 1 AND 7");
 
                             t.HasCheckConstraint("CK_RewardLedger_Source", "`Source` IS NULL OR `Source` BETWEEN 1 AND 4");
                         });
